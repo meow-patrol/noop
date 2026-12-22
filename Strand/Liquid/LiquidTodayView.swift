@@ -1,14 +1,13 @@
 //  LiquidTodayView.swift
 //  NOOP · Liquid design language — the Today screen, rebuilt in the liquid finish.
 //
-//  This is the FULL Today, re-created faithfully from the locked mockup
-//  (scratchpad/liquid-metal-home.html): sky title + record/add/battery controls,
-//  the three scores as liquid vessels with a card-level source badge, the live heart-rate
-//  thread, the five "your cards" as liquid chips, a greeting + readiness pills,
-//  Synthesis, Recovery Vitals, a Key Metrics grid (incl. steps), Last Workouts
+//  This is the FULL Today, led by the ring-first layout in HomeDashboard.swift: a centred
+//  header, one large recovery ring with Sleep / Strain / HRV beneath it, a status card and
+//  Today's Activity, then the live heart-rate thread, the "your cards" chips,
+//  Recovery Vitals, a Key Metrics grid (incl. steps), Last Workouts
 //  and Data Sources. Every value binds to the SAME real data the classic
 //  TodayView reads (accessors verified against TodayView.swift), and every tap
-//  routes to the same public destination. The sky is a fixed, full-bleed
+//  routes to the same public destination. The backdrop is a fixed, full-bleed
 //  background (edge-to-edge under the status bar, does not scroll).
 
 import SwiftUI
@@ -28,13 +27,6 @@ struct LiquidTodayView: View {
     // would re-render all of Today every second (the exact churn the LiveState leaves isolate). BLEManager
     // only publishes connect/discovery state, never HR. Injected at the app roots beside .environmentObject(model).
     @EnvironmentObject var ble: BLEManager
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Low Power Mode — and the in-app "Reduce motion in NOOP" toggle — pose the sky still too, the
-    /// behaviour the comment on the sky branch below has always described. Neither has a SwiftUI
-    /// environment key, hence the shared monitor.
-    @ObservedObject private var motion = NoopMotionState.shared
-    private var poseStill: Bool { motion.poseStill(reduceMotion) }
-
     /// Shared with the real Today's card-customise editor so the two stay in sync.
     @AppStorage(DashboardCardPrefs.selectionKey) private var dashboardCardsRaw = ""
     /// #today-hosted-cards: the ordered Trends/Sleep cards the user has hosted in Today. Empty by default
@@ -166,10 +158,6 @@ struct LiquidTodayView: View {
     @State private var pullHaptic = 0
     private let pullThreshold: CGFloat = 80
 
-    /// Measured width of the trailing header-control cluster, feeding the day title's fade mask. Seeded
-    /// with the design-system default so the first frame is not laid out against a reserve of zero.
-    @State private var headerControlsWidth = NoopMetrics.headerControlReserveWidth
-
     /// Mock Vitality purple (#9b7bff) has no exact StrandPalette token in this theme.
     private let liquidPurple = Color(.sRGB, red: 0x9b / 255, green: 0x7b / 255, blue: 0xff / 255, opacity: 1)
     /// The liquid heart pink shared with the sync indicator and LiquidThread.
@@ -183,10 +171,10 @@ struct LiquidTodayView: View {
     /// Content sits above the surface so it stays readable. Mirrors Kotlin `NoopPrefs.cardOpacityPercent`.
     @AppStorage(CardAppearancePrefs.opacityKey) private var cardOpacityPercent = CardAppearancePrefs.defaultPercent
     private var cardOpacity: Double { max(0, min(1, Double(cardOpacityPercent) / 100)) }
-    /// "Sky behind cards" (default ON): extend the day-cycle sky behind the WHOLE scroll so the
+    /// "Sky behind cards" (default ON): extend the backdrop's wash behind the WHOLE scroll so the
     /// Card-transparency slider reveals it under every card. User-toggleable. Mirrors Kotlin `NoopPrefs.skyBehindCards`.
     @AppStorage(SkyBehindCardsPrefs.enabledKey) private var skyBehindCards = true
-    /// Day-cycle scene backdrop (#698). Default ON. When off, the liquid Today drops the sky for the plain
+    /// Scene backdrop (#698). Default ON. When off, the liquid Today drops the mountains for the plain
     /// dark canvas — parity with Android and the classic TodayView, which already honour this pref. Mirrors
     /// Kotlin `NoopPrefs.showDayCycleBackground`.
     @AppStorage(SceneBackgroundPrefs.enabledKey) private var showDayCycleBackground = true
@@ -357,8 +345,9 @@ struct LiquidTodayView: View {
                     // #105: the live "workout in progress" card, dropped in the liquid Home rewrite. Restored
                     // here as the SAME leaf the classic TodayView renders (and Android's WorkoutInProgressCard),
                     // pinned above the reorderable block so an active manual workout is immediately visible
-                    // and opens the existing workout flow. Today also offers Start when no workout is active.
-                    ActiveWorkoutIndicatorSection(showStart: selectedDayOffset == 0)
+                    // and opens the existing workout flow. With no active workout it renders nothing, so the
+                    // recovery ring leads the screen; starting one lives in the header's quick actions.
+                    ActiveWorkoutIndicatorSection()
                     // #today-layout (parity with Android): every Today section — the Charge/Effort/Rest hero
                     // and Start-session included — renders in the user's saved order. Reorder via the Arrange
                     // sheet (the header's up/down button; native drag rows); the order persists under the
@@ -370,7 +359,9 @@ struct LiquidTodayView: View {
                             heroCard
                             if chargeLegacyRRGap { ChargeLegacyRRGapNote() }
                         case .liveSession: if liveSessionsBeta { liveSessionStartRow }
-                        case .synthesis: synthesisSection
+                        case .synthesis:
+                            synthesisSection
+                            todaysActivitySection
                         case .keyMetrics: keyMetricsSection
                         case .workouts: lastWorkoutsSection
                         case .heartRate: heartRateSection
@@ -433,21 +424,10 @@ struct LiquidTodayView: View {
                 if backgroundStore.isActive {
                     BackgroundImageBackdrop()
                 }
-                // Day-cycle scene (#698): the sky only paints when the toggle is ON AND no custom image is
-                // active; off = the plain surfaceBase canvas above (parity with Android + classic TodayView).
+                // The mountain backdrop honours the same toggle the day-cycle sky used (#698): off = the
+                // plain surfaceBase canvas above.
                 else if showDayCycleBackground {
-                    // Reduce-motion (and low-power) users get the same sky posed still — no twinkle/breath.
-                    // Also static until the first data load settles, so launch isn't fighting a live sky too.
-                    // "Sky behind cards" (opt-in): fill the whole backdrop with a softer settle so the sky
-                    // reads under every card, instead of the default 340 top band that dissolves to canvas.
-                    Group {
-                        if poseStill || !dataLoaded { LiquidSkyStatic(hour: liveHour, settleStrength: skyBehindCards ? 0.78 : 1) }
-                        else { LiquidSky(hour: liveHour, settleStrength: skyBehindCards ? 0.78 : 1) }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: skyBehindCards ? nil : 340, alignment: .top)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    HomeMountainBackdrop(fillsScreen: skyBehindCards)
                 }
             }
             .ignoresSafeArea()
@@ -565,40 +545,10 @@ struct LiquidTodayView: View {
     // MARK: - Scene (sky title + controls + hero)
 
     private var scene: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ZStack(alignment: .topTrailing) {
-                Button { showDayPicker = true } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(dayTitle)
-                            .font(StrandFont.rounded(28))
-                            .foregroundStyle(StrandPalette.textPrimary)
-                            .shadow(color: .black.opacity(0.4), radius: 10, y: 1)
-                        Text(dateLine)
-                            .font(StrandFont.caption)
-                            .foregroundStyle(StrandPalette.textSecondary)
-                            .shadow(color: .black.opacity(0.35), radius: 8, y: 1)
-                    }
-                    .contentShape(Rectangle())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(dayTitle). Tap to pick a day, swipe to change day.")
-                .popover(isPresented: $showDayPicker) {
-                    DatePicker("", selection: dayPickerBinding, in: ...Repository.logicalDay(Date()),
-                               displayedComponents: [.date])
-                        .datePickerStyle(.graphical)
-                        .labelsHidden()
-                        .padding(12)
-                        .frame(minWidth: 320, minHeight: 360)
-                        .liquidPopoverAdaptation()
-                }
-                // Long names fade beneath the trailing controls while an expanded transient control
-                // participates in layout and pushes its preceding siblings left. The reserve is the
-                // cluster's MEASURED width, not a constant: a constant is only ever right for the exact
-                // set of controls it was written against, and this row has already gained one (Customize,
-                // #1207) since. Measuring also means the fade tracks the sync capsule as it expands,
-                // which is the push-left behaviour rather than a separate approximation of it.
-                .headerTrailingControlFadeMask(reserving: headerControlsWidth)
+        VStack(spacing: NoopMetrics.space2) {
+            // The wordmark takes whatever width the two clusters leave, so the sync capsule can expand
+            // without covering it.
+            HStack(spacing: NoopMetrics.space2) {
                 HStack(spacing: headerClusterSpacing) {
                     // Profile pic (the one set in Settings) → opens Settings, matching the classic Today.
                     Button { showSettings = true } label: {
@@ -619,8 +569,11 @@ struct LiquidTodayView: View {
                     }
                     .nativeLiquidGlassPhotoFinish()
                     .accessibilityLabel("Profile and settings")
-                    LiquidAddButton()
                     LiquidBatteryButton()
+                }
+                LiquidWordmark()
+                HStack(spacing: headerClusterSpacing) {
+                    LiquidAddButton()
                     // One entry point for section order/visibility and both nested card editors.
                     Button { customizationDestination = .today } label: {
                         Image(systemName: "slider.horizontal.3")
@@ -634,30 +587,33 @@ struct LiquidTodayView: View {
                     .nativeLiquidGlassHeaderButton()
                     .accessibilityLabel("Customize Today")
                 }
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(
-                            key: HeaderControlsWidthKey.self,
-                            value: proxy.size.width
-                        )
-                    }
-                )
-                .zIndex(1)
             }
-            .onPreferenceChange(HeaderControlsWidthKey.self) { measured in
-                // Ignore sub-point churn so a rounding wobble cannot re-render the mask every frame.
-                guard measured > 0, abs(measured - headerControlsWidth) > 0.5 else { return }
-                headerControlsWidth = measured
+            Button { showDayPicker = true } label: {
+                HStack(spacing: NoopMetrics.space1) {
+                    Text(dayTitle).foregroundStyle(StrandPalette.textPrimary)
+                    Text(dateLine).foregroundStyle(StrandPalette.textSecondary)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(StrandPalette.textTertiary)
+                }
+                .font(StrandFont.caption)
+                .lineLimit(1)
+                .padding(.vertical, NoopMetrics.space1)
+                .contentShape(Rectangle())
             }
-            // Subtle NOOP wordmark in the sky between header and hero. Perfectly centred (a letter row has
-            // no trailing tracking gap the way `Text(...).tracking()` does), with a tap easter egg.
-            // #today-layout: the hero + Start-session row moved OUT of the scene into the reorderable
-            // section block below. The wordmark's bottom pad (10) + the section VStack's 12 spacing keeps
-            // the default hero-under-wordmark gap at the original 22.
-            LiquidWordmark()
-                .padding(.top, 30)
-                .padding(.bottom, 10)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(dayTitle). Tap to pick a day, swipe to change day.")
+            .popover(isPresented: $showDayPicker) {
+                DatePicker("", selection: dayPickerBinding, in: ...Repository.logicalDay(Date()),
+                           displayedComponents: [.date])
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .padding(12)
+                    .frame(minWidth: 320, minHeight: 360)
+                    .liquidPopoverAdaptation()
+            }
         }
+        .frame(maxWidth: .infinity)
     }
 
     /// One-tap Live Session start (silent guardian, beta) — sits directly under the hero scores, the
@@ -695,45 +651,107 @@ struct LiquidTodayView: View {
         .accessibilityLabel("Start a live session. Beta. Silent strap coaching against today's Charge.")
     }
 
+    private var recoveryBand: HomeRecoveryBand? { HomeRecoveryBand.resolve(chargeDisplay.pct) }
+    private var recoveryTint: Color { recoveryBand?.tint ?? StrandPalette.textSecondary }
+
+    /// The word in the ring. A carried score says whose night it is rather than passing as today's.
+    private var recoveryPill: String {
+        if case .scored = chargeDisplay, let band = recoveryBand { return band.word }
+        return chargeDisplay.stateLabel
+    }
+
+    private var spokenRecovery: String {
+        guard let pct = chargeDisplay.pct else { return String(localized: "no data yet") }
+        return String(Int(pct.rounded()))
+    }
+
     private var heroCard: some View {
-        HStack(alignment: .top, spacing: 4) {
-            // #543 carry: an unscored today shows the last scored night's REAL Charge (labelled as prior by
-            // the state pill) rather than an empty vessel, matching the classic Today, the widget/watch/Live
-            // Activity (`Repository.widgetAnchor`) and Android. Effort deliberately does NOT carry — it is
-            // today's own accumulation, so yesterday's number would be a false statement, not a stale one.
-            HeroScoreCell(label: String(localized: "Charge"), score: chargeDisplay.pct,
-                          tint: chargeDisplay.pct.map { StrandPalette.recoveryColor($0) } ?? StrandPalette.chargeColor,
-                          animated: dataLoaded, onGuide: { guideSection = .charge },
-                          detailRoute: .metric(HeroRingMetric.charge))
-            // #45: the hero Effort must honour the user's Effort scale like every other Effort read-out.
-            // Show the value on the chosen scale (0–100 or WHOOP 0–21) with the matching vessel max, and
-            // one decimal on the compressed 0–21 axis to match the app-wide `effortDisplay` convention
-            // (12.6, not a rounded "13"); the 0–100 hero stays a whole number as before.
-            HeroScoreCell(label: String(localized: "Effort"),
-                          score: effortStrain(displayDay).map { UnitFormatter.effortValue($0, scale: effortScale) },
-                          tint: StrandPalette.effortColor, animated: dataLoaded,
-                          onGuide: { guideSection = .effort },
-                          maxValue: effortScale == .whoop ? 21 : 100,
-                          decimals: effortScale == .whoop ? 1 : 0,
-                          detailRoute: .metric(HeroRingMetric.effort))
-            HeroScoreCell(label: String(localized: "Rest"), score: restScore, tint: StrandPalette.restColor,
-                          animated: dataLoaded, onGuide: { guideSection = .rest },
-                          detailRoute: .metric(HeroRingMetric.rest))
-                .overlay(alignment: .top) {
-                    if let sourceLabel = heroSourceLabel {
-                        SourceBadge("\(sourceLabel)", tint: StrandPalette.textSecondary)
-                            // Match the badge's trailing edge to the Rest vessel and centre it on the card border.
-                            .fixedSize()
-                            .frame(width: HeroScoreCell.vesselDiameter, alignment: .trailing)
-                            .offset(y: -(NoopMetrics.space4 + NoopMetrics.sourceBadgeHeight / 2))
-                            .allowsHitTesting(false)
-                            .accessibilityLabel(Text("Source: \(sourceLabel)"))
-                    }
+        // HRV carries from the last night that recorded it, the same per-field rule Recovery Vitals uses.
+        let hrv = displayDay?.avgHrv ?? hrvDay?.avgHrv
+        return VStack(spacing: NoopMetrics.space3) {
+            // #543 carry: an unscored today shows the last scored night's REAL Charge, labelled by the pill.
+            NavigationLink(value: TabRoute.metric(HeroRingMetric.charge)) {
+                HomeRecoveryRing(score: chargeDisplay.pct, pill: recoveryPill, tint: recoveryTint)
+            }
+            .buttonStyle(LiquidPressStyle())
+            .accessibilityLabel(Text("Recovery, \(spokenRecovery). \(recoveryPill)"))
+            .accessibilityHint(Text("Opens the trend and readings"))
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .topTrailing) {
+                Button { guideSection = .charge } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .frame(width: NoopMetrics.compactControlSize, height: NoopMetrics.compactControlSize)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("How scores work")
+            }
+
+            HStack(spacing: NoopMetrics.space2) {
+                heroStat(String(localized: "Sleep"),
+                         HomeStat.clockText(minutes: displayDay?.totalSleepMin),
+                         route: .sleep)
+                // #45: honours the user's Effort scale (0–100, or 0–21).
+                heroStat(String(localized: "Strain"),
+                         effortText(effortStrain(displayDay)),
+                         tint: StrandPalette.effortColor,
+                         route: .metric(HeroRingMetric.effort))
+                heroStat(String(localized: "HRV"), intText(hrv), route: .metric("hrv"))
+            }
+
+            if let sourceLabel = heroSourceLabel {
+                SourceBadge("\(sourceLabel)", tint: StrandPalette.textSecondary)
+                    .accessibilityLabel(Text("Source: \(sourceLabel)"))
+            }
         }
-        .padding(.vertical, NoopMetrics.space4)
-        .padding(.horizontal, NoopMetrics.space3)
-        .background(NoopPanelSurface(cornerRadius: 26, elevated: true, surfaceOpacity: cardOpacity))
+        .padding(.vertical, NoopMetrics.space2)
+    }
+
+    private func heroStat(_ label: String, _ value: String,
+                          tint: Color = StrandPalette.textPrimary, route: TabRoute) -> some View {
+        NavigationLink(value: route) { HomeStat(label: label, value: value, tint: tint) }
+            .buttonStyle(LiquidPressStyle())
+    }
+
+    // MARK: - Today's activity
+
+    /// The low end of the day's suggested strain band, on the stored 0–100 axis. Read from the same
+    /// mapping as the strain-target notification, and nil until this day's own recovery is scored.
+    private var strainGoal: Double? {
+        CoupledView.optimalStrainRange(recovery: displayDay?.recovery)
+            .map { Double($0.lowerBound) / UnitFormatter.effortScaleFactor }
+    }
+
+    private var todaysActivitySection: some View {
+        let strain = effortStrain(displayDay)
+        let goal = strainGoal
+        return VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+            Text(selectedDayOffset == 0 ? String(localized: "Today's Activity") : String(localized: "Activity"))
+                .font(StrandFont.headline)
+                .foregroundStyle(StrandPalette.textPrimary)
+                .padding(.horizontal, 2)
+                .padding(.top, 4)
+            NavigationLink(value: TabRoute.metric(HeroRingMetric.effort)) {
+                card {
+                    HomeStrainGoalRow(currentText: effortText(strain),
+                                      goalText: goal.map { effortText($0) },
+                                      fraction: goal.map { (strain ?? 0) / $0 } ?? 0)
+                }
+            }
+            .buttonStyle(LiquidPressStyle())
+            NavigationLink(value: TabRoute.metric(HeroRingMetric.rest)) {
+                card {
+                    HomeSleepPerformanceRow(
+                        scoreText: Self.tileDisplayValue(intText(restScore), unit: "%"),
+                        durationText: Self.tileDisplayValue(
+                            HomeStat.clockText(minutes: displayDay?.totalSleepMin), unit: "h"),
+                        trend: windowedSpark("sleep_performance"))
+                }
+            }
+            .buttonStyle(LiquidPressStyle())
+        }
     }
 
     // MARK: - Heart rate
@@ -1148,7 +1166,7 @@ struct LiquidTodayView: View {
         .background(NoopPanelSurface(tint: tint, cornerRadius: 20, surfaceOpacity: cardOpacity))
     }
 
-    // MARK: - Synthesis (greeting + readiness pills + one-liner)
+    // MARK: - Synthesis (status card)
 
     /// Liquid parity with classic `effortZeroNote`: the "no cardio load yet" line shown in the synthesis
     /// card when today's Effort is ~0, so a calm day explains itself instead of a bare 0. Reuses classic's
@@ -1160,55 +1178,16 @@ struct LiquidTodayView: View {
 
     private var synthesisSection: some View {
         VStack(spacing: 8) {
-            HStack {
-                Text(greeting).font(StrandFont.rounded(19)).foregroundStyle(StrandPalette.textPrimary)
-                    .lineLimit(1).minimumScaleFactor(0.6)   // yield to the pills rather than push them to wrap
-                Spacer(minLength: 8)
-                HStack(spacing: 8) {
-                    if let word = readinessWord {
-                        Text(word)
-                            .font(StrandFont.caption.weight(.bold))
-                            .foregroundStyle(StrandPalette.chargeColor)
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(StrandPalette.chargeColor.opacity(0.14))
-                                .overlay(Capsule().strokeBorder(StrandPalette.chargeColor.opacity(0.3), lineWidth: 1)))
-                    }
-                    HStack(spacing: 5) {
-                        Circle().fill(StrandPalette.chargeColor).frame(width: 6, height: 6)
-                        Text(chargeDisplay.stateLabel)
-                            .font(StrandFont.caption.weight(.bold))
-                            .foregroundStyle(StrandPalette.chargeColor)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().strokeBorder(StrandPalette.chargeColor.opacity(0.3), lineWidth: 1))
-                }
-                .fixedSize(horizontal: true, vertical: false)   // pills keep their natural width — no "Calibrating" wrap
-            }
-            .padding(.horizontal, 2)
-            .padding(.top, 4)
-
             Button { withAnimation(.easeInOut(duration: 0.2)) { synthesisExpanded.toggle() } } label: {
                 card {
                     VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("SYNTHESIS").font(StrandFont.overline).tracking(1.6)
-                                .foregroundStyle(StrandPalette.textSecondary)
-                            Spacer()
-                            Text(synthesisExpanded
-                                 ? String(localized: "hide")
-                                 : String(localized: "show"))
-                                .font(StrandFont.caption)
-                                .foregroundStyle(StrandPalette.textTertiary)
-                        }
                         // While the baseline calibrates, the honest "N of 4 nights" progress replaces the
-                        // readiness one-liner here — the same swap classic makes (`calibrationDetail ??
-                        // synthesisCardDetail`), so the count the short greeting pill can't carry lands in
-                        // the card and both Today screens read identically.
-                        Text(chargeDisplay.calibrationDetail ?? synthLine)
-                            .font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        // readiness one-liner here, the same swap classic makes.
+                        HomeStatusRow(icon: recoveryBand?.icon ?? "hourglass",
+                                      tint: recoveryTint,
+                                      headline: recoveryBand?.headline ?? chargeDisplay.stateLabel,
+                                      detail: chargeDisplay.calibrationDetail ?? synthLine,
+                                      expanded: synthesisExpanded)
                         // The reason the count is not moving, when nights are arriving empty. Sits under
                         // the progress rather than replacing it: the wearer needs both the number and why.
                         if let why = chargeDisplay.calibrationReason(
@@ -1920,7 +1899,7 @@ struct LiquidTodayView: View {
     // MARK: - Derived (sync, off repo.today / repo.days)
 
     /// Cached in load() — ReadinessEngine.evaluate scans the full history and was invoked ~3× per body
-    /// pass (readinessWord + synthLine + readiness.summary). The fallback runs only in the brief window
+    /// pass (synthLine + readiness.summary). The fallback runs only in the brief window
     /// before the first load() populates the cache.
     private var readiness: ReadinessEngine.Readiness {
         cachedReadiness ?? ReadinessEngine.evaluate(days: repo.days, today: cachedDisplayDay?.day)
@@ -1949,15 +1928,6 @@ struct LiquidTodayView: View {
         return labels.isEmpty ? nil : labels.joined(separator: " + ")
     }
 
-    private var readinessWord: String? {
-        switch readiness.level {
-        case .primed: return String(localized: "Push")
-        case .balanced: return String(localized: "Maintain")
-        case .strained, .rundown: return String(localized: "Rest")
-        case .insufficient: return nil
-        }
-    }
-
     private var synthLine: String {
         // #612: when still calibrating BECAUSE the strap stopped delivering nights (connected, but no new
         // night for > staleDays), say so directly instead of "still learning your baseline" — the honest
@@ -1976,13 +1946,6 @@ struct LiquidTodayView: View {
         case .rundown: return String(localized: "Several recovery signals are down. Prioritise rest today.")
         case .insufficient: return String(localized: "Still learning your baseline. A few more nights and this fills in.")
         }
-    }
-
-    private var greeting: String {
-        let h = Calendar.current.component(.hour, from: Date())
-        return h < 12 ? String(localized: "Good morning")
-            : h < 17 ? String(localized: "Good afternoon")
-            : String(localized: "Good evening")
     }
 
     // Measured strap count ?: imported Apple Health count ?: motion estimate — the same precedence the
@@ -2013,11 +1976,6 @@ struct LiquidTodayView: View {
 
     private var caloriesDetailKey: String { caloriesDetailMetric?.key ?? "energy_kcal" }
     private var caloriesDetailSource: String { caloriesDetailMetric?.source ?? "my-whoop" }
-
-    private var liveHour: Double {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
-        return Double(c.hour ?? 0) + Double(c.minute ?? 0) / 60
-    }
 
     // MARK: - Formatting
 
@@ -2221,91 +2179,6 @@ private struct LiquidWordmark: View {
     }
 }
 
-// MARK: - Hero score cell (count-up number over a filling vessel, tap-to-splash)
-
-/// One of the three hero scores (Charge / Effort / Rest). The vessel fills from empty and the number
-/// COUNTS UP to the value when data lands; tapping the gauge itself splashes (the number is
-/// hit-transparent so the tap reaches the vessel). The label row taps through to the scoring guide.
-private struct HeroScoreCell: View {
-    static let vesselDiameter: CGFloat = 96
-
-    let label: String
-    let score: Double?            // on whatever scale the caller passes (nil = no data yet)
-    let tint: Color
-    let animated: Bool
-    let onGuide: () -> Void
-    // The scale `score` is already expressed on — 100 for Charge/Rest, or the user's chosen Effort scale
-    // max (100 or 21, #45) — so the vessel fill matches the displayed number.
-    var maxValue: Double = 100
-    // Decimal places for the displayed number. 0 keeps the whole-number scores; the WHOOP 0–21 Effort
-    // scale passes 1 to match the app-wide one-decimal `effortDisplay` convention (#45).
-    var decimals: Int = 0
-    /// Where the GAUGE taps through to, or nil to keep the ring inert (#1995).
-    ///
-    /// Same `TabRoute.metric(key)` the Recovery Vitals rows use, so a ring and the Key-Metrics tile for
-    /// the same score land on the identical dossier rather than diverging. The LABEL keeps its own job:
-    /// it opens the scoring guide, which is this screen's only route to that explainer.
-    var detailRoute: TabRoute? = nil
-
-    /// The gauge, linked when there is somewhere to go.
-    ///
-    /// Built here rather than inline so the linked and plain forms stay in one place and the body reads
-    /// as three stacked elements rather than a branch.
-    @ViewBuilder
-    private var gaugeView: some View {
-        let gauge = LiquidScoreGauge(
-            score: score,
-            tint: tint,
-            diameter: Self.vesselDiameter,
-            animated: animated,
-            maxValue: maxValue,
-            decimals: decimals,
-            tapPassesThrough: detailRoute != nil
-        )
-        if let detailRoute {
-            NavigationLink(value: detailRoute) { gauge }
-                .buttonStyle(LiquidPressStyle())
-                // The ring is what shows the NUMBER, so its spoken label carries the number too. Without
-                // this a VoiceOver user hears only the metric name on the element displaying the value,
-                // while the label below it reads the score, which is backwards.
-                .accessibilityLabel(Text("\(label), \(spokenScore)"))
-                .accessibilityHint(Text("Opens the trend and readings"))
-        } else {
-            gauge
-        }
-    }
-
-    /// The score as VoiceOver should say it, matching the label row's own phrasing.
-    private var spokenScore: String {
-        guard let score else { return String(localized: "no data yet") }
-        return decimals > 0
-            ? String(format: "%.\(decimals)f", locale: AppLanguage.activeLocale, score)
-            : String(Int(score.rounded()))
-    }
-
-    var body: some View {
-        VStack(spacing: 7) {
-            gaugeView
-            Button(action: onGuide) {
-                HStack(spacing: 3) {
-                    // #74: one line, shrink-to-fit rather than wrap under large Dynamic Type (mirrors the
-                    // score number above) so CHARGE/EFFORT/REST never grow the hero card to two lines.
-                    Text(label.uppercased()).font(StrandFont.overline).tracking(1.6)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).opacity(0.6)
-                }
-                // Theme-aware hero label (#1160): normal text token — readable on Dark and Light
-                // panel surfaces alike (was onDark* when the hero fill was pinned dark).
-                .foregroundStyle(StrandPalette.textSecondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("\(label), \(spokenScore). See how it is scored."))
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-
 // MARK: - Scene controls (LiveState-isolated leaves)
 
 /// The liquid pull-to-refresh vessel + a "Syncing…" label. A pure gesture affordance: it answers "did my
@@ -2398,15 +2271,6 @@ private extension View {
     /// Drive `debounced` from the raw sync signal through the shared debounce above.
     func debouncedSyncSignal(_ raw: Bool, into debounced: Binding<Bool>) -> some View {
         modifier(DebouncedSyncSignal(raw: raw, debounced: debounced))
-    }
-}
-
-/// Carries the trailing header cluster's measured width out to the day title's fade mask, so the reserve
-/// is whatever the controls actually occupy — including the sync capsule mid-expansion.
-private struct HeaderControlsWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
     }
 }
 
@@ -2796,8 +2660,8 @@ extension LiquidTodayView {
             }
         }
 
-        /// The short Charge-state pill beside the greeting. It shares a row with the greeting under a
-        /// `fixedSize`, so it stays SHORT — the carried day's full "Last night · <date>" stamp lives in
+        /// The short Charge-state pill inside the recovery ring. It sits on one line inside
+        /// the arc, so it stays SHORT — the carried day's full "Last night · <date>" stamp lives in
         /// `caption`, not here. Only `.calibrating` may say "Calibrating": the pill used to key off
         /// `recovery != nil` and so claimed a calibrating baseline on every unscored day, including a
         /// trusted wearer who simply hadn't worn the strap that night.
@@ -2814,8 +2678,8 @@ extension LiquidTodayView {
         /// `Baselines.minNightsSeed` nights" progress classic `TodayView.calibrationDetail` surfaces, so a
         /// wearer in their first few nights reads identical calibration copy on both Today screens (before
         /// this, Liquid dropped the count and showed a bare "Calibrating"). Non-nil ONLY for `.calibrating`:
-        /// the compact greeting pill stays short ("Calibrating") because it shares a `fixedSize` row with
-        /// the greeting, so the count lives here in the card, exactly as classic keeps it out of its
+        /// the ring's pill stays short ("Calibrating") because it has to fit inside
+        /// the arc, so the count lives here in the card, exactly as classic keeps it out of its
         /// `ScoreStatePill`. Reuses classic's String Catalog key verbatim — one entry serves both screens.
         var calibrationDetail: String? {
             guard case .calibrating(let nights) = self else { return nil }
