@@ -944,6 +944,7 @@ struct TodayView: View {
         if rawSource.hasSuffix("-noop") { return String(localized: "On-device") }
         if rawSource == deviceId || rawSource == Repository.whoopSource { return Self.whoopBrandName }
         if rawSource == Repository.appleHealthSource { return "Apple Health" }
+        if rawSource == FoodLog.sourceId { return String(localized: "Food log") }
         // Localize the non-brand source names here rather than exposing the analytics layer's
         // intentionally locale-free wire/display vocabulary on Home.
         switch FusionSource(rawValue: rawSource) {

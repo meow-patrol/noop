@@ -718,6 +718,26 @@ private struct MetricFolderView: View {
         ScreenScaffold(title: "\(MetricCatalog.folderDisplayName(category))",
                        onRefresh: { await repo.refresh() },
                        topBackground: liquidScaffoldSky()) {
+            if category == "Nutrition" {
+                NavigationLink {
+                    CalorieCalculatorView()
+                } label: {
+                    NoopCard {
+                        HStack(spacing: NoopMetrics.space3) {
+                            Image(systemName: "plus.forwardslash.minus")
+                                .foregroundStyle(StrandPalette.metricAmber)
+                            Text("Calorie Calculator")
+                                .font(StrandFont.body)
+                                .foregroundStyle(StrandPalette.textPrimary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(StrandPalette.textTertiary)
+                        }
+                    }
+                }
+                .buttonStyle(LiquidPressStyle())
+            }
             MetricListCard(metrics: MetricCatalog.inCategory(category),
                            emptyByID: emptyByID, latestByID: latestByID)
         }

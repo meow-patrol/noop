@@ -23,6 +23,7 @@ struct MetricDescriptor: Identifiable, Hashable {
         case "apple-health": return "Apple Health"
         case "xiaomi-band":  return "Mi Band"
         case "nutrition-csv": return String(localized: "Nutrition")
+        case FoodLog.sourceId: return String(localized: "Food log")
         case "noop-mood":    return String(localized: "Mood")
         default:             return "Whoop"   // "my-whoop" + on-device computed sources
         }
@@ -184,6 +185,7 @@ enum MetricCatalog {
 
         // ── Nutrition (imported from a food-tracker CSV: calories-in alongside calories-out)
         d("calories_in", String(localized: "Calories In"), "Nutrition", "kcal", "nutrition-csv", "fork.knife", 0, nil),
+        d(FoodLog.key, String(localized: "Calories In"), "Nutrition", "kcal", FoodLog.sourceId, "fork.knife", 0, nil),
         d("protein_g", String(localized: "Protein"), "Nutrition", "g", "nutrition-csv", "p.circle", 0, nil),
         d("carbs_g", String(localized: "Carbs"), "Nutrition", "g", "nutrition-csv", "c.circle", 0, nil),
         d("fat_g", String(localized: "Fat"), "Nutrition", "g", "nutrition-csv", "f.circle", 0, nil),
