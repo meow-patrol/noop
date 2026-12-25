@@ -113,9 +113,8 @@ struct LiquidSky: View {
     /// the atmosphere so the sky still reads under a full-height "sky behind cards" backdrop).
     var settleStrength: Double = 1
     @Environment(\.colorScheme) private var scheme
-    /// The call site already swaps in `LiquidSkyStatic` when motion is unwanted, but this view carried
-    /// no gate of its own — a second call site would have been silently ungated. `pausesFrames` makes the
-    /// frame loop stand down from inside, so the gate travels with the view.
+    /// This view once carried no motion gate of its own, so a call site could be silently ungated.
+    /// `pausesFrames` makes the frame loop stand down from inside, so the gate travels with the view.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var motion = NoopMotionState.shared
 
@@ -212,9 +211,9 @@ struct LiquidSky: View {
     }
 }
 
-/// A subtle full-bleed time-of-day sky for any `ScreenScaffold.topBackground`, so the liquid
-/// atmosphere carries across EVERY tab. Same live sky as Today at a modest header height, so the
-/// charts/cards below sit on the dark canvas — the redesign's "the options change, not the page"
+/// A subtle full-bleed time-of-day gradient for any `ScreenScaffold.topBackground`, so the liquid
+/// atmosphere carries across EVERY tab. Same gradient as Today, so the
+/// charts/cards below sit on one canvas — the redesign's "the options change, not the page"
 /// feel. Non-interactive + accessibility-hidden (pure decoration).
 ///
 /// Honours the SAME two Appearance gates as Today and the metric-detail screens, so every scaffold
@@ -241,64 +240,11 @@ struct LiquidScaffoldSky: View {
         if backgroundStore.isActive {
             BackgroundImageBackdrop()
         } else if showDayCycleBackground {
-            LiquidSkyStatic(hour: nil, settleStrength: skyBehindCards ? 0.78 : 1)
-                .frame(maxWidth: .infinity, maxHeight: skyBehindCards ? .infinity : nil)
-                .frame(height: skyBehindCards ? nil : height, alignment: .top)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            DayMoodBackdrop(fillsScreen: skyBehindCards, bandHeight: height)
         }
     }
 }
 
 func liquidScaffoldSky(height: CGFloat = 240) -> AnyView {
     AnyView(LiquidScaffoldSky(height: height))
-}
-
-/// A STATIC time-of-day sky, rendered ONCE (no TimelineView → CoreAnimation caches it as a stable layer,
-/// zero per-frame cost) for the scaffold backgrounds on the chart-heavy tabs. An always-animating Canvas
-/// behind the charts stole frame headroom and caused stutter (2026-07-02); this is the same look
-/// minus the twinkle/breath, matching the classic app's static scene image for scroll perf.
-struct LiquidSkyStatic: View {
-    var hour: Double?
-    /// See `LiquidSky.settleStrength` — 1 = default seamless fade; <1 holds the atmosphere for the
-    /// full-height "sky behind cards" backdrop.
-    var settleStrength: Double = 1
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let h = hour ?? liveHour()
-        let dark = scheme == .dark
-        let settle = Color(.sRGB,
-                           red: dark ? 29.0 / 255.0 : 242.0 / 255.0,
-                           green: dark ? 30.0 / 255.0 : 242.0 / 255.0,
-                           blue: dark ? 35.0 / 255.0 : 247.0 / 255.0,
-                           opacity: 1)
-        Canvas { ctx, size in
-            let S = liquidSkyAt(h, light: !dark)
-            let w = size.width, hh = size.height
-            ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: hh)),
-                     with: .linearGradient(Gradient(stops: [
-                        .init(color: S.top, location: 0),
-                        .init(color: S.mid, location: 0.5),
-                        .init(color: S.hor, location: 0.9)]),
-                                           startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: hh)))
-            if liquidSkyHasVisibleStars(S.stars) {
-                for s in liquidStars {
-                    let o = liquidStarOpacity(stars: S.stars, depth: s.z, twinkle: 0)
-                    if o < liquidStarMinOpacity { continue }
-                    let sz = 0.6 + s.z * 0.8
-                    ctx.fill(Path(CGRect(x: s.x * w, y: s.y * hh, width: sz, height: sz)),
-                             with: .color(.white.opacity(o)))
-                }
-            }
-            ctx.fill(Path(CGRect(x: 0, y: hh * 0.45, width: w, height: hh * 0.55)),
-                     with: .linearGradient(Gradient(colors: [settle.opacity(0), settle.opacity(settleStrength)]),
-                                           startPoint: CGPoint(x: 0, y: hh * 0.45), endPoint: CGPoint(x: 0, y: hh)))
-        }
-    }
-
-    private func liveHour() -> Double {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
-        return Double(c.hour ?? 0) + Double(c.minute ?? 0) / 60
-    }
 }

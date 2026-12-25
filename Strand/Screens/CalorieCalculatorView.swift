@@ -12,6 +12,8 @@ struct CalorieCalculatorView: View {
     /// 0 = no goal weight set, which holds the current weight.
     @AppStorage(FoodLog.goalWeightKey) private var goalWeightKg = 0.0
     @AppStorage(FoodLog.activityKey) private var activityRaw = CalorieActivity.light.rawValue
+    @AppStorage(FoodLog.paceKey) private var paceRaw = CaloriePace.steady.rawValue
+    @AppStorage(FoodLog.styleKey) private var styleRaw = EatingStyle.balanced.rawValue
 
     @State private var day = Repository.localDayKey(Date())
     @State private var entries: [FoodEntry] = []
@@ -27,9 +29,8 @@ struct CalorieCalculatorView: View {
     private var massUnit: String { imperial ? "lb" : "kg" }
     private var eaten: Int { FoodLog.total(entries) }
     private var plan: CaloriePlan? {
-        CaloriePlan.make(sex: profile.sex, age: profile.age, heightCm: profile.heightCm,
-                         weightKg: profile.weightKg, goalWeightKg: goalWeightKg > 0 ? goalWeightKg : nil,
-                         activity: CalorieActivity(rawValue: activityRaw) ?? .light)
+        FoodLog.plan(profile: profile, goalWeightKg: goalWeightKg, activity: activityRaw,
+                     pace: paceRaw, style: styleRaw)
     }
 
     var body: some View {
@@ -55,28 +56,53 @@ struct CalorieCalculatorView: View {
     // MARK: - Summary
 
     private func summaryCard(_ plan: CaloriePlan) -> some View {
-        let target = Int(plan.targetKcal.rounded())
+        let target = plan.targetKcal
         let left = target - eaten
         return NoopCard {
-            VStack(spacing: NoopMetrics.space2) {
-                Text(verbatim: "\(abs(left))")
-                    .font(StrandFont.rounded(56, weight: .bold))
-                    .foregroundStyle(left < 0 ? StrandPalette.metricAmber : StrandPalette.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Text(left < 0 ? "kcal over" : "kcal left")
-                    .font(StrandFont.headline)
-                    .foregroundStyle(StrandPalette.textSecondary)
-                ProgressView(value: min(1, Double(eaten) / Double(max(target, 1))))
-                    .tint(StrandPalette.accent)
-                    .accessibilityHidden(true)
+            VStack(spacing: NoopMetrics.space3) {
+                ZStack {
+                    Circle().stroke(StrandPalette.metricAmber.opacity(0.16), lineWidth: 12)
+                    Circle()
+                        .trim(from: 0, to: min(1, CGFloat(eaten) / CGFloat(max(target, 1))))
+                        .stroke(StrandPalette.metricAmber, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .opacity(eaten > 0 ? 1 : 0)
+                    VStack(spacing: NoopMetrics.spaceHalf) {
+                        Text(verbatim: "\(abs(left))")
+                            .font(StrandFont.rounded(40))
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Text(left < 0 ? "kcal over" : "kcal left")
+                            .font(StrandFont.caption)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    }
+                }
+                .frame(width: 184, height: 184)
+                .padding(NoopMetrics.space2)
                 Text("Eaten \(eaten) of \(target) kcal")
-                    .font(StrandFont.footnote)
+                    .font(StrandFont.caption)
                     .foregroundStyle(StrandPalette.textSecondary)
+                HStack(spacing: NoopMetrics.space3) {
+                    macro("Protein", plan.macros.protein, StrandPalette.effortColor)
+                    macro("Carbs", plan.macros.carbs, StrandPalette.metricCyan)
+                    macro("Fat", plan.macros.fat, StrandPalette.metricRose)
+                }
+                Text("Maintenance: \(plan.maintenanceKcal) kcal")
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
             }
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
         }
+    }
+
+    /// A daily gram target. Eaten macros are not tracked, so no progress is drawn.
+    private func macro(_ title: LocalizedStringKey, _ grams: Int, _ tint: Color) -> some View {
+        VStack(spacing: NoopMetrics.space1) {
+            Capsule().fill(tint).frame(height: 5).accessibilityHidden(true)
+            Text(title).font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
+            Text("\(grams) g").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Food
@@ -142,13 +168,26 @@ struct CalorieCalculatorView: View {
                     numberField("Goal weight", text: $goalDraft, field: .goal)
                     unitLabel(massUnit)
                 }
-                Picker("Activity", selection: $activityRaw) {
+                choice("Activity", $activityRaw) {
                     Text("Mostly sitting").tag(CalorieActivity.sitting.rawValue)
                     Text("Lightly active").tag(CalorieActivity.light.rawValue)
-                    Text("Active").tag(CalorieActivity.active.rawValue)
+                    Text("Moderately active").tag(CalorieActivity.active.rawValue)
                     Text("Very active").tag(CalorieActivity.veryActive.rawValue)
+                    Text("Athlete").tag(CalorieActivity.athlete.rawValue)
                 }
-                .pickerStyle(.menu)
+                choice("Pace", $paceRaw) {
+                    Text("Gentle").tag(CaloriePace.gentle.rawValue)
+                    Text("Steady").tag(CaloriePace.steady.rawValue)
+                    Text("Fast").tag(CaloriePace.fast.rawValue)
+                }
+                choice("Eating style", $styleRaw) {
+                    Text("Balanced").tag(EatingStyle.balanced.rawValue)
+                    Text("High protein").tag(EatingStyle.highProtein.rawValue)
+                    Text("High carb").tag(EatingStyle.highCarb.rawValue)
+                    Text("Low carb").tag(EatingStyle.lowCarb.rawValue)
+                    Text("Keto").tag(EatingStyle.keto.rawValue)
+                    Text("Low protein").tag(EatingStyle.lowProtein.rawValue)
+                }
                 NoopButton("Save", kind: .secondary, fullWidth: true) { saveGoal() }
                     .disabled(!goalIsValid)
                 if let plan { goalNote(plan) }
@@ -163,7 +202,7 @@ struct CalorieCalculatorView: View {
                 Text("Under 18, the target keeps your weight steady. Ask a doctor before trying to change it.")
             case .goalUnderweight:
                 Text("That goal is below a healthy weight for your height, so the target keeps your weight steady.")
-            case .restingFloor, nil:
+            case .minimumIntake, nil:
                 if let weeks = plan.weeksToGoal {
                     Text("Weeks to your goal, roughly: \(Int(weeks.rounded(.up)))")
                 }
@@ -175,6 +214,18 @@ struct CalorieCalculatorView: View {
     }
 
     // MARK: - Pieces
+
+    private func choice<V: View>(_ title: LocalizedStringKey, _ selection: Binding<String>,
+                                 @ViewBuilder _ options: () -> V) -> some View {
+        HStack {
+            Text(title).font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary)
+            Spacer()
+            Picker(title, selection: selection, content: options)
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .tint(StrandPalette.accent)
+        }
+    }
 
     private func numberField(_ title: LocalizedStringKey, text: Binding<String>, field: Field) -> some View {
         TextField(title, text: text)

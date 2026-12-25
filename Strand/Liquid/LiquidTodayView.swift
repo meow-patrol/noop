@@ -1,9 +1,8 @@
 //  LiquidTodayView.swift
 //  NOOP · Liquid design language — the Today screen, rebuilt in the liquid finish.
 //
-//  This is the FULL Today, led by the ring-first layout in HomeDashboard.swift: a centred
-//  header, one large recovery ring with Sleep / Strain / HRV beneath it, a status card and
-//  Today's Activity, then the live heart-rate thread, the "your cards" chips,
+//  This is the FULL Today, led by the layout in HomeDashboard.swift: a date row and greeting, the
+//  recovery arc and four habit tiles, then a status card, the live heart-rate thread, the "your cards" chips,
 //  Recovery Vitals, a Key Metrics grid (incl. steps), Last Workouts
 //  and Data Sources. Every value binds to the SAME real data the classic
 //  TodayView reads (accessors verified against TodayView.swift), and every tap
@@ -42,6 +41,9 @@ struct LiquidTodayView: View {
     /// Today's hydration total + goal (ml), resolved in `load()`. nil → the card shows "—".
     @State private var hydrationTotalML: Double?
     @State private var hydrationGoalML: Int?
+    /// Calories typed into the calculator for the shown day.
+    @State private var eatenKcal = 0
+    @State private var kcalGoal: Int?
 
     // async-loaded via the confirmed Repository accessors
     @State private var restScore: Double?          // sleep_performance, day-keyed
@@ -174,8 +176,8 @@ struct LiquidTodayView: View {
     /// "Sky behind cards" (default ON): extend the backdrop's wash behind the WHOLE scroll so the
     /// Card-transparency slider reveals it under every card. User-toggleable. Mirrors Kotlin `NoopPrefs.skyBehindCards`.
     @AppStorage(SkyBehindCardsPrefs.enabledKey) private var skyBehindCards = true
-    /// Scene backdrop (#698). Default ON. When off, the liquid Today drops the mountains for the plain
-    /// dark canvas — parity with Android and the classic TodayView, which already honour this pref. Mirrors
+    /// Scene backdrop (#698). Default ON. When off, the liquid Today drops the gradient for the plain
+    /// canvas — parity with Android and the classic TodayView, which already honour this pref. Mirrors
     /// Kotlin `NoopPrefs.showDayCycleBackground`.
     @AppStorage(SceneBackgroundPrefs.enabledKey) private var showDayCycleBackground = true
     /// Custom background image (#custom-background): when active it overrides the sky in the backdrop below.
@@ -346,7 +348,7 @@ struct LiquidTodayView: View {
                     // here as the SAME leaf the classic TodayView renders (and Android's WorkoutInProgressCard),
                     // pinned above the reorderable block so an active manual workout is immediately visible
                     // and opens the existing workout flow. With no active workout it renders nothing, so the
-                    // recovery ring leads the screen; starting one lives in the header's quick actions.
+                    // recovery arc leads the screen; starting one lives in the header's quick actions.
                     ActiveWorkoutIndicatorSection()
                     // #today-layout (parity with Android): every Today section — the Charge/Effort/Rest hero
                     // and Start-session included — renders in the user's saved order. Reorder via the Arrange
@@ -357,11 +359,11 @@ struct LiquidTodayView: View {
                         switch section {
                         case .hero:
                             heroCard
+                            habitsSection
                             if chargeLegacyRRGap { ChargeLegacyRRGapNote() }
                         case .liveSession: if liveSessionsBeta { liveSessionStartRow }
                         case .synthesis:
                             synthesisSection
-                            todaysActivitySection
                         case .keyMetrics: keyMetricsSection
                         case .workouts: lastWorkoutsSection
                         case .heartRate: heartRateSection
@@ -424,15 +426,17 @@ struct LiquidTodayView: View {
                 if backgroundStore.isActive {
                     BackgroundImageBackdrop()
                 }
-                // The mountain backdrop honours the same toggle the day-cycle sky used (#698): off = the
+                // The time-of-day gradient honours the same toggle the day-cycle sky used (#698): off = the
                 // plain surfaceBase canvas above.
                 else if showDayCycleBackground {
-                    HomeMountainBackdrop(fillsScreen: skyBehindCards)
+                    DayMoodBackdrop(fillsScreen: skyBehindCards, bandHeight: 430)
                 }
             }
             .ignoresSafeArea()
         }
         .coordinateSpace(name: Self.daySwipeSpace)
+        // Coming back from the calculator does not reload the day, so its numbers are re-read here.
+        .onAppear { reloadFood() }
         .onPreferenceChange(LiquidHeartRateCardFrameKey.self) { heartRateCardFrame = $0 }
         // Swipe left/right to change DAYS (WHOOP-style). Tab-swipe is disabled on Today in RootTabView so
         // this owns the horizontal gesture here.
@@ -588,21 +592,16 @@ struct LiquidTodayView: View {
                     .accessibilityLabel("Customize Today")
                 }
             }
-            Button { showDayPicker = true } label: {
-                HStack(spacing: NoopMetrics.space1) {
-                    Text(dayTitle).foregroundStyle(StrandPalette.textPrimary)
-                    Text(dateLine).foregroundStyle(StrandPalette.textSecondary)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(StrandPalette.textTertiary)
-                }
-                .font(StrandFont.caption)
-                .lineLimit(1)
-                .padding(.vertical, NoopMetrics.space1)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(dayTitle). Tap to pick a day, swipe to change day.")
+            HomeDateRow(title: selectedDayOffset <= 1 ? "\(dayTitle) · \(dateLine)" : dateLine,
+                        canGoBack: selectedDayOffset < earliestDayOffset,
+                        canGoForward: selectedDayOffset > 0,
+                        onStep: { delta in
+                            withAnimation(StrandMotion.interactive) {
+                                selectedDayOffset = Self.clampedDayOffset(
+                                    current: selectedDayOffset, delta: delta, maxOffset: earliestDayOffset)
+                            }
+                        },
+                        onPick: { showDayPicker = true })
             .popover(isPresented: $showDayPicker) {
                 DatePicker("", selection: dayPickerBinding, in: ...Repository.logicalDay(Date()),
                            displayedComponents: [.date])
@@ -611,6 +610,23 @@ struct LiquidTodayView: View {
                     .padding(12)
                     .frame(minWidth: 320, minHeight: 360)
                     .liquidPopoverAdaptation()
+            }
+            if selectedDayOffset == 0 {
+                HomeGreeting(mood: .now())
+            } else {
+                HStack {
+                    Text(dayTitle)
+                        .font(StrandFont.title1)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Back to today") {
+                        withAnimation(StrandMotion.interactive) { selectedDayOffset = 0 }
+                    }
+                    .font(StrandFont.subhead)
+                    .foregroundStyle(StrandPalette.accent)
+                    .buttonStyle(.plain)
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -654,7 +670,7 @@ struct LiquidTodayView: View {
     private var recoveryBand: HomeRecoveryBand? { HomeRecoveryBand.resolve(chargeDisplay.pct) }
     private var recoveryTint: Color { recoveryBand?.tint ?? StrandPalette.textSecondary }
 
-    /// The word in the ring. A carried score says whose night it is rather than passing as today's.
+    /// The word in the arc. A carried score says whose night it is rather than passing as today's.
     private var recoveryPill: String {
         if case .scored = chargeDisplay, let band = recoveryBand { return band.word }
         return chargeDisplay.stateLabel
@@ -666,12 +682,11 @@ struct LiquidTodayView: View {
     }
 
     private var heroCard: some View {
-        // HRV carries from the last night that recorded it, the same per-field rule Recovery Vitals uses.
-        let hrv = displayDay?.avgHrv ?? hrvDay?.avgHrv
-        return VStack(spacing: NoopMetrics.space3) {
+        VStack(spacing: NoopMetrics.space2) {
             // #543 carry: an unscored today shows the last scored night's REAL Charge, labelled by the pill.
             NavigationLink(value: TabRoute.metric(HeroRingMetric.charge)) {
-                HomeRecoveryRing(score: chargeDisplay.pct, pill: recoveryPill, tint: recoveryTint)
+                HomeDayArc(score: chargeDisplay.pct,
+                           caption: "\(String(localized: "Recovery")) · \(recoveryPill)", tint: recoveryTint)
             }
             .buttonStyle(LiquidPressStyle())
             .accessibilityLabel(Text("Recovery, \(spokenRecovery). \(recoveryPill)"))
@@ -688,19 +703,12 @@ struct LiquidTodayView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("How scores work")
             }
-
-            HStack(spacing: NoopMetrics.space2) {
-                heroStat(String(localized: "Sleep"),
-                         HomeStat.clockText(minutes: displayDay?.totalSleepMin),
-                         route: .sleep)
-                // #45: honours the user's Effort scale (0–100, or 0–21).
-                heroStat(String(localized: "Strain"),
-                         effortText(effortStrain(displayDay)),
-                         tint: StrandPalette.effortColor,
-                         route: .metric(HeroRingMetric.effort))
-                heroStat(String(localized: "HRV"), intText(hrv), route: .metric("hrv"))
+            if let band = recoveryBand {
+                Text(band.headline)
+                    .font(StrandFont.headline)
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    .multilineTextAlignment(.center)
             }
-
             if let sourceLabel = heroSourceLabel {
                 SourceBadge("\(sourceLabel)", tint: StrandPalette.textSecondary)
                     .accessibilityLabel(Text("Source: \(sourceLabel)"))
@@ -709,13 +717,9 @@ struct LiquidTodayView: View {
         .padding(.vertical, NoopMetrics.space2)
     }
 
-    private func heroStat(_ label: String, _ value: String,
-                          tint: Color = StrandPalette.textPrimary, route: TabRoute) -> some View {
-        NavigationLink(value: route) { HomeStat(label: label, value: value, tint: tint) }
-            .buttonStyle(LiquidPressStyle())
-    }
+    // MARK: - Habits
 
-    // MARK: - Today's activity
+    private static let stepsGoal = 8_000.0
 
     /// The low end of the day's suggested strain band, on the stored 0–100 axis. Read from the same
     /// mapping as the strain-target notification, and nil until this day's own recovery is scored.
@@ -724,34 +728,62 @@ struct LiquidTodayView: View {
             .map { Double($0.lowerBound) / UnitFormatter.effortScaleFactor }
     }
 
-    private var todaysActivitySection: some View {
+    /// The food log keys on the calendar day, as the calculator does; the rest of Home rolls over at 04:00.
+    private var foodDayKey: String {
+        selectedDayOffset == 0 ? Repository.localDayKey(Date()) : selectedDayKey
+    }
+
+    private func reloadFood() {
+        eatenKcal = FoodLog.total(FoodLog.entries(day: foodDayKey))
+        kcalGoal = FoodLog.savedPlan(profile: profile)?.targetKcal
+    }
+
+    private var habitsSection: some View {
+        let sleep = displayDay?.totalSleepMin
+        let sleepGoal = Double(WindDownNudge.sleepNeedMinutes)
         let strain = effortStrain(displayDay)
         let goal = strainGoal
         return VStack(alignment: .leading, spacing: NoopMetrics.space3) {
-            Text(selectedDayOffset == 0 ? String(localized: "Today's Activity") : String(localized: "Activity"))
+            Text("Habits")
                 .font(StrandFont.headline)
                 .foregroundStyle(StrandPalette.textPrimary)
-                .padding(.horizontal, 2)
-                .padding(.top, 4)
-            NavigationLink(value: TabRoute.metric(HeroRingMetric.effort)) {
-                card {
-                    HomeStrainGoalRow(currentText: effortText(strain),
-                                      goalText: goal.map { effortText($0) },
-                                      fraction: goal.map { (strain ?? 0) / $0 } ?? 0)
-                }
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: NoopMetrics.space2), GridItem(.flexible())],
+                      spacing: NoopMetrics.space2) {
+                habit(.sleep, "Sleep", "bed.double", StrandPalette.restColor,
+                      value: HomeHabitTile.clockText(minutes: sleep),
+                      goal: HomeHabitTile.clockText(minutes: sleepGoal), progress: (sleep ?? 0) / sleepGoal)
+                habit(.metricSourced(key: stepsDetailKey, source: stepsDetailSource), "Steps", "figure.walk",
+                      StrandPalette.metricCyan, value: grouped(stepCount), goal: grouped(Self.stepsGoal),
+                      progress: (stepCount ?? 0) / Self.stepsGoal)
+                habit(selectedDayOffset == 0 ? .calorieCalculator
+                                             : .metricSourced(key: FoodLog.key, source: FoodLog.sourceId),
+                      "Calories eaten", "fork.knife", StrandPalette.metricAmber,
+                      value: eatenKcal > 0 ? grouped(Double(eatenKcal)) : Self.noValueDash,
+                      goal: kcalGoal.map { grouped(Double($0)) },
+                      progress: kcalGoal.map { Double(eatenKcal) / Double(max($0, 1)) } ?? 0)
+                // #45: honours the user's Effort scale (0–100, or 0–21).
+                habit(.metric(HeroRingMetric.effort), "Strain", "figure.run", StrandPalette.effortColor,
+                      value: effortText(strain), goal: goal.map { effortText($0) },
+                      progress: goal.map { (strain ?? 0) / max($0, 1) } ?? 0)
             }
-            .buttonStyle(LiquidPressStyle())
-            NavigationLink(value: TabRoute.metric(HeroRingMetric.rest)) {
-                card {
-                    HomeSleepPerformanceRow(
-                        scoreText: Self.tileDisplayValue(intText(restScore), unit: "%"),
-                        durationText: Self.tileDisplayValue(
-                            HomeStat.clockText(minutes: displayDay?.totalSleepMin), unit: "h"),
-                        trend: windowedSpark("sleep_performance"))
-                }
-            }
-            .buttonStyle(LiquidPressStyle())
         }
+    }
+
+    private func habit(_ route: TabRoute, _ label: LocalizedStringKey, _ icon: String, _ tint: Color,
+                       value: String, goal: String?, progress: Double) -> some View {
+        NavigationLink(value: route) {
+            card {
+                HomeHabitTile(label: label, icon: icon, tint: tint, value: value,
+                              detail: goal.map { String(localized: "of \($0)") } ?? String(localized: "No goal yet"),
+                              progress: progress)
+            }
+        }
+        .buttonStyle(LiquidPressStyle())
+    }
+
+    private func grouped(_ value: Double?) -> String {
+        value.map { Int($0.rounded()).formatted(.number.locale(AppLanguage.activeLocale)) } ?? Self.noValueDash
     }
 
     // MARK: - Heart rate
@@ -1183,10 +1215,7 @@ struct LiquidTodayView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         // While the baseline calibrates, the honest "N of 4 nights" progress replaces the
                         // readiness one-liner here, the same swap classic makes.
-                        HomeStatusRow(icon: recoveryBand?.icon ?? "hourglass",
-                                      tint: recoveryTint,
-                                      headline: recoveryBand?.headline ?? chargeDisplay.stateLabel,
-                                      detail: chargeDisplay.calibrationDetail ?? synthLine,
+                        HomeStatusRow(text: chargeDisplay.calibrationDetail ?? synthLine,
                                       expanded: synthesisExpanded)
                         // The reason the count is not moving, when nights are arriving empty. Sits under
                         // the progress rather than replacing it: the wearer needs both the number and why.
@@ -1600,12 +1629,13 @@ struct LiquidTodayView: View {
         content()
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(NoopPanelSurface(cornerRadius: 22, surfaceOpacity: cardOpacity))
+            .background(NoopPanelSurface(surfaceOpacity: cardOpacity))
     }
 
     // MARK: - Data
 
     private func load() async {
+        reloadFood()
         // #989: today's hydration total + goal. One metricSeries row + a UserDefaults read, same as classic
         // TodayView.reloadHydration(). Cleared when the feature is off so the card can't show a stale total.
         if hydrationEnabled {

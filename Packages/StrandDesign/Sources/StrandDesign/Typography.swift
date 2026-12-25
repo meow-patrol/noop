@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(CoreText)
+import CoreText
+#endif
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -7,10 +10,10 @@ import AppKit
 
 // MARK: - Strand Typography (§9.2)
 //
-// SF Rounded follows the supplied reference's friendly Apple-native geometry. Tabular digits keep live
-// metrics stable, while named text styles retain Dynamic Type scaling. SF Mono remains reserved for logs.
-//
-// All numeric styles use `.monospacedDigit()` so live values don't reflow.
+// Urbanist, bundled with the package, carries titles, body text and the large numbers. It has no tabular
+// digits and no Polish, Cyrillic or Chinese glyphs, so aligned small numbers and those languages use
+// SF Rounded, as do widgets and the watch, which cannot rely on a font registered at run time.
+// Every named style keeps Dynamic Type scaling. SF Mono stays reserved for logs.
 
 public enum StrandFont {
 
@@ -20,12 +23,58 @@ public enum StrandFont {
         .system(size: size, weight: weight, design: .rounded)
     }
 
+    /// Languages Urbanist can spell completely. Anything else would mix two faces inside one word.
+    static func coversLanguage(_ code: String) -> Bool {
+        ["en", "de", "es", "fr", "it", "pt"].contains(String(code.prefix(2)).lowercased())
+    }
+
+    /// Registers the bundled faces once, on first use. False means every style falls back to SF Rounded.
+    private static let usesUrbanist: Bool = {
+        #if canImport(CoreText) && !os(watchOS)
+        guard Bundle.main.bundleURL.pathExtension != "appex",
+              coversLanguage(Bundle.main.preferredLocalizations.first ?? "en") else { return false }
+        return ["Regular", "Medium", "SemiBold", "Bold"].allSatisfy { face in
+            guard let url = Bundle.module.url(forResource: "Urbanist-" + face, withExtension: "ttf") else {
+                return false
+            }
+            return CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+        #else
+        return false
+        #endif
+    }()
+
+    private static func face(_ weight: Font.Weight) -> String {
+        switch weight {
+        case .medium: return "Urbanist-Medium"
+        case .semibold: return "Urbanist-SemiBold"
+        case .bold, .heavy, .black: return "Urbanist-Bold"
+        default: return "Urbanist-Regular"
+        }
+    }
+
+    /// A large number or label at a fixed size.
+    private static func brand(_ size: CGFloat, weight: Font.Weight) -> Font {
+        usesUrbanist ? .custom(face(weight), fixedSize: size)
+                     : roundedSystem(size, weight: weight).monospacedDigit()
+    }
+
+    /// A text style that scales with Dynamic Type from `size`.
+    private static func brand(_ size: CGFloat, _ style: Font.TextStyle, weight: Font.Weight) -> Font {
+        #if os(macOS)
+        let shown = size * 0.76   // macOS text styles run about a quarter smaller than the iOS ones
+        #else
+        let shown = size
+        #endif
+        return usesUrbanist ? .custom(face(weight), size: shown, relativeTo: style)
+                            : .system(style, design: .rounded, weight: weight)
+    }
+
     // MARK: Scale (§9.2)
 
-    /// Display 64–80 / Bold — the gauge score number. Helvetica Neue 700 with tight
-    /// tracking (≈ -0.04em), tabular digits so a changing value never reflows.
+    /// Display 64–80 / Bold — the gauge score number, set with tight tracking (≈ -0.04em).
     public static func display(_ size: CGFloat = 72) -> Font {
-        roundedSystem(size, weight: .bold).monospacedDigit()
+        brand(size, weight: .bold)
     }
 
     /// The tight tracking for big display numbers (≈ -0.04em). Apply alongside
@@ -34,32 +83,31 @@ public enum StrandFont {
         -size * 0.04
     }
 
-    /// A Helvetica-Neue numeric style at an arbitrary size/weight — the house
-    /// numeral. Tabular so live values align. Use anywhere a score/number is shown.
+    /// The house numeral at an arbitrary size and weight. Use anywhere a score or number is shown.
     public static func rounded(_ size: CGFloat, weight: Font.Weight = .bold) -> Font {
-        roundedSystem(size, weight: weight).monospacedDigit()
+        brand(size, weight: weight)
     }
 
     /// Title1 28 / Bold. Scales with Dynamic Type.
-    public static let title1 = Font.system(.title, design: .rounded, weight: .bold)
+    public static let title1 = brand(28, .title, weight: .bold)
 
     /// Title2 22 / Semibold. Scales with Dynamic Type.
-    public static let title2 = Font.system(.title2, design: .rounded, weight: .semibold)
+    public static let title2 = brand(22, .title2, weight: .semibold)
 
-    /// Headline 17 / Semibold. Scales with Dynamic Type.
-    public static let headline = Font.system(.headline, design: .rounded, weight: .semibold)
+    /// Headline 17 / Bold. Scales with Dynamic Type.
+    public static let headline = brand(17, .headline, weight: .bold)
 
-    /// Body 15 / Regular. Scales with Dynamic Type.
-    public static let body = Font.system(.body, design: .rounded, weight: .regular)
+    /// Body 17 / Medium. Scales with Dynamic Type.
+    public static let body = brand(17, .body, weight: .medium)
 
-    /// Subhead 13. Scales with Dynamic Type.
-    public static let subhead = Font.system(.subheadline, design: .rounded, weight: .regular)
+    /// Subhead 15 / Medium. Scales with Dynamic Type.
+    public static let subhead = brand(15, .subheadline, weight: .medium)
 
-    /// Caption 12. Scales with Dynamic Type.
-    public static let caption = Font.system(.caption, design: .rounded, weight: .regular)
+    /// Caption 13 / Medium. Scales with Dynamic Type.
+    public static let caption = brand(13, .caption, weight: .medium)
 
-    /// Footnote 11. Scales with Dynamic Type.
-    public static let footnote = Font.system(.footnote, design: .rounded, weight: .regular)
+    /// Footnote 13 / Medium. Scales with Dynamic Type.
+    public static let footnote = brand(13, .footnote, weight: .medium)
 
     /// Overline 11 / Bold, +1.4 tracking (apply `.tracking(1.4)` at use site;
     /// `overlineText(_:)` does it for you). Sparing ALL-CAPS labels. Scales with Dynamic Type.
@@ -95,10 +143,10 @@ public enum StrandFont {
 
     // MARK: Numeric variants (tabular digits)
 
-    /// A numeric style at an arbitrary size/weight, for live values — Helvetica
-    /// Neue, tabular digits. This is the tile/value numeral.
+    /// The tile numeral at an arbitrary size and weight. Below 20 points it uses tabular digits, so
+    /// small live values stay aligned.
     public static func number(_ size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        roundedSystem(size, weight: weight).monospacedDigit()
+        size >= 20 ? brand(size, weight: weight) : roundedSystem(size, weight: weight).monospacedDigit()
     }
 
     /// Helvetica-Neue body number — for inline live values that should align. Scales with Dynamic

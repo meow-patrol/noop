@@ -1,5 +1,6 @@
 import Foundation
 import WhoopStore
+import StrandAnalytics
 
 /// One food typed into the calorie calculator.
 struct FoodEntry: Identifiable, Equatable, Codable {
@@ -17,7 +18,28 @@ enum FoodLog {
     static let key = "calories_in"
     static let goalWeightKey = "noop.calorieGoalWeightKg"
     static let activityKey = "noop.calorieActivity"
+    static let paceKey = "noop.caloriePace"
+    static let styleKey = "noop.eatingStyle"
     static let kcalRange = 1...10_000
+
+    /// The one place the saved goal becomes a plan, so Home and the calculator cannot disagree.
+    /// A goal weight of 0 means none is set, and an unset choice takes its default.
+    @MainActor static func plan(profile: ProfileStore, goalWeightKg: Double, activity: String,
+                                pace: String, style: String) -> CaloriePlan? {
+        CaloriePlan.make(sex: profile.sex, age: profile.age, heightCm: profile.heightCm,
+                         weightKg: profile.weightKg, goalWeightKg: goalWeightKg > 0 ? goalWeightKg : nil,
+                         activity: CalorieActivity(rawValue: activity) ?? .light,
+                         pace: CaloriePace(rawValue: pace) ?? .steady,
+                         style: EatingStyle(rawValue: style) ?? .balanced)
+    }
+
+    /// The plan from the choices saved on this device.
+    @MainActor static func savedPlan(profile: ProfileStore, defaults: UserDefaults = .standard) -> CaloriePlan? {
+        plan(profile: profile, goalWeightKg: defaults.double(forKey: goalWeightKey),
+             activity: defaults.string(forKey: activityKey) ?? "",
+             pace: defaults.string(forKey: paceKey) ?? "",
+             style: defaults.string(forKey: styleKey) ?? "")
+    }
 
     static func total(_ entries: [FoodEntry]) -> Int { entries.reduce(0) { $0 + $1.kcal } }
 

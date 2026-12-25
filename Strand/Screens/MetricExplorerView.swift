@@ -1234,11 +1234,7 @@ struct MetricDetailView: View {
                 if backgroundStore.isActive {
                     BackgroundImageBackdrop()
                 } else if showDayCycleBackground {
-                    LiquidSkyStatic(hour: nil, settleStrength: skyBehindCards ? 0.78 : 1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: skyBehindCards ? nil : 240, alignment: .top)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    DayMoodBackdrop(fillsScreen: skyBehindCards)
                 }
             }
             .ignoresSafeArea()
