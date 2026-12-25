@@ -469,8 +469,8 @@ func shouldExplainShortenedSkinTempSeries(leadsAbsolute: Bool, shownReadings: In
 
 // MARK: - Root: categorized list
 
-/// The "Explore" picker — categories as sections, metrics as rows, each pushing a
-/// MetricDetailView. A faint trailing "•" marks metrics whose series is empty.
+/// The "Explore" picker: one folder per catalog category, each opening a `MetricFolderView` that lists
+/// every stat inside it. Typing in the search field swaps the folders for matching stats from all of them.
 struct MetricExplorerView: View {
     @EnvironmentObject var repo: Repository
     /// metric.id → whether its series is empty. Filled INCREMENTALLY by `probeEmptiness()`; a metric
@@ -481,6 +481,9 @@ struct MetricExplorerView: View {
     /// hint in the header, never gating the rows: the catalog is static, so every row's label/icon/unit
     /// must paint immediately even before any series read returns (#199).
     @State private var probing = true
+    @State private var query = ""
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         #if os(macOS)
@@ -533,52 +536,65 @@ struct MetricExplorerView: View {
             #endif
             .padding(.bottom, NoopMetrics.sectionGap - 20)
 
-            ForEach(MetricCatalog.categories, id: \.self) { category in
-                let metrics = MetricCatalog.inCategory(category)
-                if !metrics.isEmpty {
-                    VStack(alignment: .leading, spacing: NoopMetrics.gap) {
-                        // Localized at the render site only; `category` itself stays the raw
-                        // English identifier that `inCategory` filters on.
-                        SectionHeader("\(MetricCatalog.categoryDisplayName(category))", overline: "Category",
-                                      trailing: "\(metrics.count)")
-                        NoopCard(padding: 0) {
-                            VStack(spacing: 0) {
-                                ForEach(Array(metrics.enumerated()), id: \.element.id) { idx, metric in
-                                    // Push the detail directly (closure-based), like every other More-tab
-                                    // screen. The old value + .navigationDestination(for:) pairing resolved
-                                    // against TWO registered destinations and double-pushed — the detail
-                                    // flashed then popped straight back (#38).
-                                    NavigationLink {
-                                        MetricDetailView(metric: metric)
-                                    } label: {
-                                        MetricRow(metric: metric,
-                                                  isEmpty: emptyByID[metric.id] ?? false)
-                                    }
-                                    // Full-row press-down feedback in the liquid language — the settle-inward
-                                    // LiquidPressStyle (a transform, so it works edge-to-edge with dividers
-                                    // between, no corner radius to match). Matches Today's tappable rows.
-                                    .buttonStyle(LiquidPressStyle())
-                                    #if os(iOS)
-                                    // Light selection tick on tap; the simultaneousGesture leaves the
-                                    // NavigationLink push intact.
-                                    .simultaneousGesture(TapGesture().onEnded {
-                                        StrandHaptic.selection.play()
-                                    })
-                                    #endif
-                                    if idx < metrics.count - 1 {
-                                        Divider().overlay(StrandPalette.hairline)
-                                            .padding(.leading, 56)
-                                    }
-                                }
+            searchField
+
+            if trimmedQuery.isEmpty {
+                NoopCard(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(MetricCatalog.categories, id: \.self) { category in
+                            NavigationLink {
+                                MetricFolderView(category: category)
+                            } label: {
+                                MetricFolderRow(category: category)
+                            }
+                            .buttonStyle(LiquidPressStyle())
+                            #if os(iOS)
+                            .simultaneousGesture(TapGesture().onEnded { StrandHaptic.selection.play() })
+                            #endif
+                            if category != MetricCatalog.categories.last {
+                                Divider().overlay(StrandPalette.hairline).padding(.leading, 56)
                             }
                         }
                     }
-                    .padding(.bottom, NoopMetrics.sectionGap - 20)
+                }
+            } else {
+                let matches = MetricCatalog.search(trimmedQuery)
+                if matches.isEmpty {
+                    Text("No stats found")
+                        .font(StrandFont.body)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                } else {
+                    MetricListCard(metrics: matches, emptyByID: emptyByID)
                 }
             }
         }
         // Rows push MetricDetailView directly (closure-based NavigationLink above) — no value/destination
         // pairing, which is what double-pushed (#38). Nothing else registers a MetricDescriptor destination.
+    }
+
+    private var searchField: some View {
+        HStack(spacing: NoopMetrics.space2) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(StrandPalette.textTertiary)
+                .accessibilityHidden(true)
+            TextField("Search stats", text: $query)
+                .textFieldStyle(.plain)
+                .font(StrandFont.body)
+                .foregroundStyle(StrandPalette.textPrimary)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(StrandPalette.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear")
+            }
+        }
+        .padding(NoopMetrics.space3)
+        .background(RoundedRectangle(cornerRadius: NoopMetrics.cardRadius, style: .continuous)
+            .fill(StrandPalette.surfaceInset))
     }
 
     /// The hero entry that opens the Deep Timeline (#575). A full-bleed card, not a list row, so it reads
@@ -641,17 +657,153 @@ struct MetricExplorerView: View {
     }
 }
 
+// MARK: - Folders
+
+/// Icon and colour for a category's folder. Keyed on the catalog's raw English identifiers.
+private func folderStyle(_ category: String) -> (icon: String, tint: Color) {
+    switch category {
+    case "Heart":     return ("heart.fill", StrandPalette.metricRose)
+    case "Charge":    return ("heart.circle.fill", StrandPalette.chargeColor)
+    case "Rest":      return ("moon.stars.fill", StrandPalette.restColor)
+    case "Effort":    return ("bolt.fill", StrandPalette.effortColor)
+    case "Health":    return ("figure.stand", StrandPalette.metricCyan)
+    case "Nutrition": return ("fork.knife", StrandPalette.metricAmber)
+    case "Mind":      return ("brain.head.profile", StrandPalette.metricPurple)
+    default:          return ("folder.fill", StrandPalette.accent)
+    }
+}
+
+/// One folder on the Explore root: icon, name and how many stats it holds.
+private struct MetricFolderRow: View {
+    let category: String
+
+    var body: some View {
+        let style = folderStyle(category)
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(style.tint.opacity(0.16))
+                Image(systemName: style.icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(style.tint)
+            }
+            .frame(width: 34, height: 34)
+            Text(MetricCatalog.folderDisplayName(category))
+                .font(StrandFont.body)
+                .foregroundStyle(StrandPalette.textPrimary)
+            Spacer(minLength: 8)
+            Text(verbatim: "\(MetricCatalog.inCategory(category).count)")
+                .font(StrandFont.captionNumber)
+                .foregroundStyle(StrandPalette.textSecondary)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(StrandPalette.textTertiary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, NoopMetrics.space3)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Every stat in one folder, each with its latest reading.
+private struct MetricFolderView: View {
+    let category: String
+    @EnvironmentObject var repo: Repository
+    @State private var emptyByID: [String: Bool] = [:]
+    @State private var latestByID: [String: Double] = [:]
+
+    var body: some View {
+        ScreenScaffold(title: "\(MetricCatalog.folderDisplayName(category))",
+                       onRefresh: { await repo.refresh() },
+                       topBackground: liquidScaffoldSky()) {
+            MetricListCard(metrics: MetricCatalog.inCategory(category),
+                           emptyByID: emptyByID, latestByID: latestByID)
+        }
+        .task(id: repo.refreshSeq) { await load() }
+    }
+
+    /// Reads only this folder's metrics that hold data. Rows paint first and values fill in after.
+    private func load() async {
+        let metrics = MetricCatalog.inCategory(category)
+        let nonEmpty = await repo.nonEmptyMetricIDs(metrics)
+        guard !Task.isCancelled else { return }
+        emptyByID = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, !nonEmpty.contains($0.id)) })
+        var latest: [String: Double] = [:]
+        for metric in metrics where nonEmpty.contains(metric.id) && Self.previewsLatest(metric) {
+            let series = await repo.exploreSeries(key: metric.key, source: metric.source)
+            guard !Task.isCancelled else { return }
+            latest[metric.id] = series.last?.value
+        }
+        latestByID = latest
+    }
+
+    /// Whether the plain series' last point is the number the detail screen leads with. Skin temperature
+    /// (absolute or deviation, by preference), strap blood oxygen (candidate fallback) and steps (day
+    /// projection) are resolved inside `MetricDetailView`, so a preview here could contradict it; those
+    /// rows keep their unit label instead.
+    private static func previewsLatest(_ metric: MetricDescriptor) -> Bool {
+        switch metric.key {
+        case "skin_temp": return false
+        case "spo2":      return !(metric.source == "my-whoop" && PuffinExperiment.spo2CandidateDisplayEnabled)
+        default:          return !MetricDetailSteps.isMetric(metric.key)
+        }
+    }
+}
+
+/// Metric rows in one grouped card, each pushing its detail.
+private struct MetricListCard: View {
+    let metrics: [MetricDescriptor]
+    let emptyByID: [String: Bool]
+    var latestByID: [String: Double] = [:]
+
+    var body: some View {
+        NoopCard(padding: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(metrics.enumerated()), id: \.element.id) { idx, metric in
+                    // Push the detail directly (closure-based). The old value +
+                    // .navigationDestination(for:) pairing resolved against TWO registered
+                    // destinations and double-pushed (#38).
+                    NavigationLink {
+                        MetricDetailView(metric: metric)
+                    } label: {
+                        MetricRow(metric: metric, isEmpty: emptyByID[metric.id] ?? false,
+                                  latest: latestByID[metric.id])
+                    }
+                    .buttonStyle(LiquidPressStyle())
+                    #if os(iOS)
+                    .simultaneousGesture(TapGesture().onEnded { StrandHaptic.selection.play() })
+                    #endif
+                    if idx < metrics.count - 1 {
+                        Divider().overlay(StrandPalette.hairline).padding(.leading, 56)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - One catalog row
 
 private struct MetricRow: View {
     let metric: MetricDescriptor
     let isEmpty: Bool
+    /// Latest reading, shown in place of the bare unit when the caller has loaded it.
+    var latest: Double? = nil
 
     // Trailing unit chip follows the Imperial/Metric preference (kg→lb, °C→°F) and the Effort scale
     // (/100→/21, #268).
     @AppStorage(UnitPrefs.systemKey) private var unitSystemRaw = UnitSystem.metric.rawValue
     @AppStorage(UnitPrefs.temperatureKey) private var temperatureRaw = ""
     @AppStorage(UnitPrefs.effortScaleKey) private var effortScaleRaw = EffortScale.hundred.rawValue
+    private var latestText: String? {
+        guard let latest else { return nil }
+        let system = UnitSystem(rawValue: unitSystemRaw) ?? .metric
+        return metric.format(latest, system: system,
+                             temperature: UnitPrefs.resolveTemperature(system: system, override: temperatureRaw),
+                             effortScale: UnitPrefs.resolveEffortScale(effortScaleRaw))
+    }
     private var unitLabel: String {
         let system = UnitSystem(rawValue: unitSystemRaw) ?? .metric
         let temp = UnitPrefs.resolveTemperature(system: system, override: temperatureRaw)
@@ -681,7 +833,11 @@ private struct MetricRow: View {
 
             Spacer(minLength: 8)
 
-            if !unitLabel.isEmpty {
+            if let latestText {
+                Text(latestText)
+                    .font(StrandFont.captionNumber)
+                    .foregroundStyle(StrandPalette.textPrimary)
+            } else if !unitLabel.isEmpty {
                 Text(unitLabel)
                     .font(StrandFont.captionNumber)
                     .foregroundStyle(StrandPalette.textSecondary)
@@ -704,7 +860,7 @@ private struct MetricRow: View {
         // Whole-string key per variant (never a concatenated localized tail on an a11y label).
         .accessibilityLabel(isEmpty
             ? "\(metric.title), \(unitLabel.isEmpty ? MetricCatalog.categoryDisplayName(metric.category) : unitLabel), no data"
-            : "\(metric.title), \(unitLabel.isEmpty ? MetricCatalog.categoryDisplayName(metric.category) : unitLabel)")
+            : "\(metric.title), \(latestText ?? (unitLabel.isEmpty ? MetricCatalog.categoryDisplayName(metric.category) : unitLabel))")
         .accessibilityAddTraits(.isButton)
     }
 }

@@ -212,6 +212,15 @@ enum MetricCatalog {
 
     static func inCategory(_ c: String) -> [MetricDescriptor] { all.filter { $0.category == c } }
 
+    /// Metrics whose name, source or folder contains `query`, ignoring case and accents, in catalog order.
+    static func search(_ query: String) -> [MetricDescriptor] {
+        all.filter { metric in
+            [metric.title, metric.sourceLabel, categoryDisplayName(metric.category),
+             folderDisplayName(metric.category)]
+                .contains { $0.localizedStandardContains(query) }
+        }
+    }
+
     /// Explicit fused view for the rolling-average tile, not a replacement for source-specific entries.
     static let combinedStepsSource = "noop-combined-steps"
 
@@ -258,6 +267,17 @@ enum MetricCatalog {
         case "Nutrition": return String(localized: "Nutrition")
         case "Mind":      return String(localized: "Mind")
         default:          return category
+        }
+    }
+
+    /// Explore's folder names. They use the plain words Home shows (Recovery / Sleep / Strain); every other
+    /// category keeps its usual name. Display only, like `categoryDisplayName`.
+    static func folderDisplayName(_ category: String) -> String {
+        switch category {
+        case "Charge": return String(localized: "Recovery")
+        case "Rest":   return String(localized: "Sleep")
+        case "Effort": return String(localized: "Strain")
+        default:       return categoryDisplayName(category)
         }
     }
 
